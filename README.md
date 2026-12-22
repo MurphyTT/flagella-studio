@@ -1,0 +1,1 @@
+Flagella Studio Offline. Static app only; all annotation data stays on-device. No research data is included.
