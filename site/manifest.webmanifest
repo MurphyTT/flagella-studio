@@ -1,0 +1,11 @@
+{
+  "name": "Flagella Studio Offline",
+  "short_name": "Flagella",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f4f1e9",
+  "theme_color": "#152d33"
+}
