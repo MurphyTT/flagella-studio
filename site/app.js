@@ -114,7 +114,7 @@
       notify('本机空间不足，当前绘制可用，请定期导出 ZIP。');
     }
     $('projectInfo').textContent = frames.length + ' 张图 · ' + frames.filter((frame) => frame.mask).length + ' 张配对 mask · ' + projectName;
-    $('export').disabled = false; renderList(); await load(0);
+    $('export').disabled = false; $('completeAll').disabled = false; renderList(); await load(0);
     $('importStatus').textContent = '导入完成。青色为 mask 参考色，A 红色、B 紫色；颜色不会影响二值 mask 导出。';
     notify('导入完成：' + frames.length + ' 张原图，配对 mask ' + frames.filter((frame) => frame.mask).length + ' 张');
   }
@@ -243,6 +243,7 @@
   $('undo').onclick = () => { if (!S.undo.length) return; annotation().tracks = JSON.parse(S.undo.pop()); redraw(); save(); };
   $('clear').onclick = () => { if (!current() || !confirm('清空当前鞭毛 ' + S.active + ' 的所有笔画？')) return; S.undo.push(JSON.stringify(annotation().tracks)); annotation().tracks[S.active] = []; redraw(); save(); };
   $('complete').onclick = () => { if (!current()) return; annotation().completed = !annotation().completed; $('complete').textContent = annotation().completed ? '已完成 ✓' : '本帧完成'; renderList(); save(); };
+  $('completeAll').onclick = completeAllDrawnFrames;
   $('prev').onclick = () => load(S.index - 1); $('next').onclick = () => load(S.index + 1);
   $('zoomIn').onclick = () => { S.zoom = Math.min(4, S.zoom * 1.25); resize(); };
   $('zoomOut').onclick = () => { S.zoom = Math.max(0.5, S.zoom / 1.25); resize(); };
@@ -265,6 +266,53 @@
       if (points.length === 1) { target.beginPath(); target.arc(points[0][0], points[0][1], stroke.width / 2, 0, Math.PI * 2); target.fill(); }
       else if (points.length > 1) { target.beginPath(); target.moveTo(points[0][0], points[0][1]); for (const p of points.slice(1)) target.lineTo(p[0], p[1]); target.stroke(); }
       target.restore();
+    }
+  }
+  async function completeAllDrawnFrames() {
+    const projectId = S.projectId;
+    const layer = document.createElement('canvas');
+    const ctx = layer.getContext('2d', { willReadFrequently: true });
+    const pending = [];
+    let skipped = 0;
+    for (const frame of S.frames) {
+      const data = annotation(frame);
+      if (data.completed) continue;
+      const width = frame.width || data.width, height = frame.height || data.height;
+      const hasInk = (track) => {
+        const strokes = data.tracks[track];
+        if (!strokes.some((stroke) => stroke.mode === 'brush')) return false;
+        ctx.clearRect(0, 0, width, height);
+        drawTrackTo(ctx, strokes, width, height);
+        return ctx.getImageData(0, 0, width, height).data.some((value, i) => i % 4 === 3 && value > 0);
+      };
+      if (!width || !height) { skipped++; continue; }
+      layer.width = width; layer.height = height;
+      if (!hasInk('A') || !hasInk('B')) { skipped++; continue; }
+      pending.push({ id: projectId + ':' + frame.key, data });
+    }
+    if (!pending.length) { notify('没有待完成的双轨帧；跳过 ' + skipped + ' 帧'); return; }
+    if (!confirm('将 ' + pending.length + ' 个 A/B 均有笔迹的帧标为完成，跳过 ' + skipped + ' 个未画齐的帧。确定吗？')) return;
+    $('completeAll').disabled = true;
+    try {
+      const db = await dbPromise;
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('annotations', 'readwrite');
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+        const store = tx.objectStore('annotations');
+        for (const entry of pending) store.put({ id: entry.id, data: { ...entry.data, completed: true } });
+      });
+      for (const entry of pending) entry.data.completed = true;
+      if (S.projectId === projectId) {
+        renderList();
+        if (current()) $('complete').textContent = annotation().completed ? '已完成 ✓' : '本帧完成';
+        $('saveState').textContent = '本机已自动保存';
+        notify('已完成 ' + pending.length + ' 帧，跳过 ' + skipped + ' 帧');
+      }
+    } catch {
+      notify('批量保存失败，完成状态未修改。');
+    } finally {
+      if (S.projectId === projectId) $('completeAll').disabled = false;
     }
   }
   async function canvasPng(canvasElement) {
